@@ -2,11 +2,13 @@
 // by app::kGame (src/common/game_info.cpp)
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#ifdef __ANDROID__
 #include <android/log.h>
+#include <sys/system_properties.h>
+#endif
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
-#include <sys/system_properties.h>
 #include <ucontext.h>
 #include <unistd.h>
 
@@ -199,6 +201,7 @@ std::string Utf8(const wchar_t* w) {
 
 // the log's lines to logcat as well: stderr is read on a thread of its own
 void LogToLogcat() {
+#ifdef __ANDROID__
     int fds[2];
     if (pipe(fds)) return;
     dup2(fds[1], STDERR_FILENO);
@@ -212,12 +215,18 @@ void LogToLogcat() {
                 __android_log_write(ANDROID_LOG_INFO, "BLACK", line.substr(0, nl).c_str());
         }
     }).detach();
+#endif
 }
 
 std::string Property(const char* name) {
+#ifdef __ANDROID__
     char v[PROP_VALUE_MAX] = {};
     __system_property_get(name, v);
     return v;
+#else
+    (void)name;
+    return {};
+#endif
 }
 
 void SetForeground(bool on) {
@@ -373,9 +382,14 @@ void LogSystem() {
     LOGR("%ls (%s), %s, build %s (%s) v%s built %s",
          kGame.title, IMAGE_XBE, date, BUILD_COMMIT, BUILD_BRANCH, BUILD_VERSION, BUILD_TIME);
     LOGR("Path: %s", ExeDir().c_str());
+#ifdef __ANDROID__
     LOGR("Device: %s %s, Android %s (API %d)", Property("ro.product.manufacturer").c_str(),
          Property("ro.product.model").c_str(), Property("ro.build.version.release").c_str(), SDL_GetAndroidSDKVersion());
     LOGR("CPU: %s (%d threads)", Property("ro.soc.model").c_str(), SDL_GetNumLogicalCPUCores());
+#else
+    LOGR("Device: Linux x86_64");
+    LOGR("CPU: %d logical threads", SDL_GetNumLogicalCPUCores());
+#endif
     LOGR("RAM: %.1f GB", SDL_GetSystemRAM() / 1024.0);
     Mode desk = Desktop();
     LOGR("Display: %ux%u, %.0f Hz", desk.width, desk.height, RefreshRate());
@@ -385,13 +399,20 @@ void LogSystem() {
 Mode Desktop() { return ScreenMode(); }
 
 Mode Output() {
+#ifndef __ANDROID__
+    if (g_window) {
+        int w = 0, h = 0;
+        if (SDL_GetWindowSizeInPixels(g_window, &w, &h) && w > 0 && h > 0)
+            return {uint32_t(w), uint32_t(h)};
+    }
+#endif
     // the window is the screen: the resolution setting is the screen's own
     return Desktop();
 }
 
 bool Widescreen() {
-    // the frame's shape as the aspect ratio setting has it: the game reads this at boot
-    return game::Aspect() >= 1.5f;  // 3:2 or wider
+    // Always boot with Xbox widescreen mode enabled (16:9 base, Hor+ wider / Vert+ taller)
+    return true;
 }
 
 float RenderScale(uint32_t guest_height) {
@@ -400,13 +421,28 @@ float RenderScale(uint32_t guest_height) {
     return guest_height ? std::max(h / guest_height, 0.1f) : 1.0f;
 }
 
-// app-specific external storage: the player can reach the logs, saves and settings over USB
 std::filesystem::path ExeDir() {
     static const std::filesystem::path dir = [] {
+#ifdef __ANDROID__
         const char* p = nullptr;
         if (SDL_GetAndroidExternalStorageState() & SDL_ANDROID_EXTERNAL_STORAGE_WRITE) p = SDL_GetAndroidExternalStoragePath();
         if (!p) p = SDL_GetAndroidInternalStoragePath();
         return std::filesystem::path(p ? p : ".");
+#else
+        std::filesystem::path d;
+        if (const char* env = std::getenv("CARBON_DATA_DIR"); env && *env) {
+            d = env;
+        } else if (const char* xdg = std::getenv("XDG_DATA_HOME"); xdg && *xdg) {
+            d = std::filesystem::path(xdg) / "nfs-carbon";
+        } else if (const char* h = std::getenv("HOME"); h && *h) {
+            d = std::filesystem::path(h) / ".local" / "share" / "nfs-carbon";
+        } else {
+            d = std::filesystem::current_path();
+        }
+        std::error_code ec;
+        std::filesystem::create_directories(d, ec);
+        return d;
+#endif
     }();
     return dir;
 }
@@ -450,15 +486,18 @@ void InitUi() {
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
+#ifdef __ANDROID__
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad | ImGuiConfigFlags_IsTouchScreen;
     io.BackendPlatformName = "android_sdl3";
+#else
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    io.BackendPlatformName = "linux_sdl3";
+#endif
     touch::LoadArt();
 }
 
-// The logs go in the Carbon folder beside the game, where the player finds them without Android/data (which
-// Android 11 on hides from file managers); without all files access yet (the first run asks for it), in the app's own
-// folder as before
 std::filesystem::path LogDir() {
+#ifdef __ANDROID__
     std::filesystem::path shared = std::filesystem::path(host::kShared) / "logs";
     std::error_code ec;
     std::filesystem::create_directories(shared, ec);
@@ -468,7 +507,11 @@ std::filesystem::path LogDir() {
         std::filesystem::remove(probe, ec);
         return shared;
     }
-    return app::ExeDir() / "logs";
+#endif
+    std::filesystem::path d = app::ExeDir() / "logs";
+    std::error_code ec;
+    std::filesystem::create_directories(d, ec);
+    return d;
 }
 
 #ifdef XBE_PGO_GENERATE
@@ -524,6 +567,23 @@ void Dispatch(const SDL_Event& e) {
         case SDL_EVENT_GAMEPAD_REMOVED:
             input::OnPadEvent(e);
             break;
+#ifndef __ANDROID__
+        case SDL_EVENT_WINDOW_RESIZED:
+        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+            if (g_window) {
+                int w = 0, h = 0;
+                if (SDL_GetWindowSizeInPixels(g_window, &w, &h) && w > 0 && h > 0)
+                    game::SetWindowSize(uint32_t(w), uint32_t(h));
+            }
+            break;
+        case SDL_EVENT_KEY_DOWN:
+            if (!e.key.repeat && e.key.scancode == SDL_SCANCODE_F11 && g_window) {
+                bool fs = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN) != 0;
+                SDL_SetWindowFullscreen(g_window, !fs);
+                return;
+            }
+            break;
+#endif
         default:
             break;
     }
@@ -544,7 +604,11 @@ int main(int, char**) {
     // and the event loop spun a whole core until the timeout (SDL 3.4)
     SDL_SetHint(SDL_HINT_POLL_SENTINEL, "0");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_GAMEPAD | SDL_INIT_AUDIO | SDL_INIT_SENSOR)) {
+#ifdef __ANDROID__
         __android_log_print(ANDROID_LOG_ERROR, "BLACK", "SDL_Init: %s", SDL_GetError());
+#else
+        std::fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+#endif
         return 1;
     }
     // a file named perf in the app's folder: the perf log lines, as XBE_PERF gives them on a PC
@@ -564,10 +628,19 @@ int main(int, char**) {
     app::LogSystem();
 
     std::string title = Utf8(app::kGame.title);
+#ifdef __ANDROID__
     g_window = SDL_CreateWindow(title.c_str(), 0, 0, SDL_WINDOW_FULLSCREEN | SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+#else
+    g_window = SDL_CreateWindow(title.c_str(), 1280, 720, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+#endif
     if (!g_window) {
         LOGE("app: no window: %s", SDL_GetError());
         return 1;
+    }
+    {
+        int ww = 0, wh = 0;
+        if (SDL_GetWindowSizeInPixels(g_window, &ww, &wh) && ww > 0 && wh > 0)
+            game::SetWindowSize(uint32_t(ww), uint32_t(wh));
     }
 
     app::GameFiles game;

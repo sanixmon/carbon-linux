@@ -1,5 +1,7 @@
-// The options menu's update check and custom GPU driver bridge: MostWantedActivity handles the UI and extraction.
+// The options menu's update check and custom GPU driver bridge.
+#ifdef __ANDROID__
 #include <jni.h>
+#endif
 #include <string>
 
 #include <SDL3/SDL.h>
@@ -10,6 +12,7 @@
 
 namespace host {
 
+#ifdef __ANDROID__
 // a no-argument void method of the activity; any thread, SDL attaches it to the VM
 static void CallActivity(const char* name) {
     auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
@@ -65,9 +68,22 @@ const char* DriverTempDir() {
     static std::string dir = CallActivityString("driverTempDir");
     return dir.c_str();
 }
+#else
+void CheckForUpdates() { SDL_OpenURL("https://github.com/Chizuui/Carbon-Android/releases"); }
+void PickCustomDriver() {}
+void ResetCustomDriver() {
+    game::Opt().gpu_driver_dir.clear();
+    game::Opt().gpu_driver_lib.clear();
+    game::Opt().gpu_driver_name.clear();
+    app::Save();
+}
+const char* NativeLibDir() { return ""; }
+const char* DriverTempDir() { return ""; }
+#endif
 
 }  // namespace host
 
+#ifdef __ANDROID__
 extern "C" JNIEXPORT void JNICALL
 Java_com_racas_mostwanted_MostWantedActivity_nativeSetCustomDriver(JNIEnv* env, jclass, jstring dir, jstring lib,
                                                                    jstring name) {
@@ -83,3 +99,4 @@ Java_com_racas_mostwanted_MostWantedActivity_nativeSetCustomDriver(JNIEnv* env, 
     game::Opt().gpu_driver_name = take(name);
     app::Save();
 }
+#endif

@@ -1,12 +1,17 @@
 // The title's Direct3D 8 calls drawn with Vulkan 1.1, dynamic rendering and a timeline semaphore. The SDK's
 // translated shaders are HLSL, which glslang turns into SPIR-V (vk_shader.cpp).
 #include <volk.h>
+#ifdef __ANDROID__
 #include <android/native_window.h>
+#include <adrenotools/driver.h>
+#endif
 #include <dlfcn.h>
 #include <pthread.h>
-#include <adrenotools/driver.h>
 
 #include <SDL3/SDL.h>
+#ifndef __ANDROID__
+#include <SDL3/SDL_vulkan.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -1325,6 +1330,7 @@ private:
     Target* draw_ds_ = nullptr;
     uint32_t guest_w_ = 640, guest_h_ = 480;
     float scale_ = 1.0f;
+    float target_aspect_ = 16.0f / 9.0f;
     Assembled asm_;
     std::unordered_map<uint32_t, Late> late_;
     std::mutex late_lock_;
@@ -1359,6 +1365,7 @@ std::atomic<float> g_gpu_load{-1};
 bool LoadVulkanDriver(bool try_custom, bool& used_custom) {
     used_custom = false;
     void* handle = nullptr;
+#ifdef __ANDROID__
     const auto& o = game::Opt();
     if (try_custom && !o.gpu_driver_dir.empty() && !o.gpu_driver_lib.empty()) {
         std::string dir = o.gpu_driver_dir;
@@ -1389,8 +1396,13 @@ bool LoadVulkanDriver(bool try_custom, bool& used_custom) {
         }
     }
     if (!handle) handle = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+#else
+    (void)try_custom;
+    handle = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!handle) handle = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+#endif
     if (!handle) {
-        LOGE("vulkan: dlopen libvulkan.so failed: %s", dlerror());
+        LOGE("vulkan: dlopen libvulkan failed: %s", dlerror());
         return false;
     }
     auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(handle, "vkGetInstanceProcAddr"));
@@ -1441,13 +1453,22 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
     Begin();
     ui_ = InitUi();
     scale_ = app::RenderScale(guest_h_);
-    LOGI("vulkan: %ux%u guest, %ux%u screen, render scale %.3f", width, height, swap_extent_.width,
-         swap_extent_.height, scale_);
+    target_aspect_ = game::Aspect();
+    LOGR("vulkan: %ux%u guest, %ux%u screen, render scale %.3f, aspect %.4f (native %.0fx%.0f)", width, height,
+         swap_extent_.width, swap_extent_.height, scale_, target_aspect_,
+         std::round(guest_h_ * scale_ * target_aspect_), std::round(guest_h_ * scale_));
     return true;
 }
 
 bool VulkanBackend::CreateInstance() {
-    const char* exts[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+#ifdef __ANDROID__
+    const char* exts_arr[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME};
+    std::vector<const char*> exts(exts_arr, exts_arr + 2);
+#else
+    uint32_t n = 0;
+    const char* const* sdl = SDL_Vulkan_GetInstanceExtensions(&n);
+    std::vector<const char*> exts(sdl, sdl + n);
+#endif
     uint32_t loader = VK_API_VERSION_1_1;
     vkEnumerateInstanceVersion(&loader);
     VkApplicationInfo ai{VK_STRUCTURE_TYPE_APPLICATION_INFO};
@@ -1456,8 +1477,8 @@ bool VulkanBackend::CreateInstance() {
     ai.apiVersion = std::min<uint32_t>(loader, VK_API_VERSION_1_3);
     VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ci.pApplicationInfo = &ai;
-    ci.enabledExtensionCount = 2;
-    ci.ppEnabledExtensionNames = exts;
+    ci.enabledExtensionCount = uint32_t(exts.size());
+    ci.ppEnabledExtensionNames = exts.data();
     VK_CHECK(vkCreateInstance(&ci, nullptr, &instance_));
     volkLoadInstance(instance_);
     return true;
@@ -1466,6 +1487,7 @@ bool VulkanBackend::CreateInstance() {
 // the epoch is taken only once the surface is made: until then each present tries again
 bool VulkanBackend::CreateSurface() {
     uint32_t epoch = host::SurfaceEpoch();
+#ifdef __ANDROID__
     // Android has not handed the window back yet (resuming, or a surface change): wait for it without asking SDL,
     // which only fails, and log the outage once, not every present
     SDL_PropertiesID props = SDL_GetWindowProperties(host::Window());
@@ -1482,6 +1504,13 @@ bool VulkanBackend::CreateSurface() {
         if (surface_failures_++ == 0) LOGE("vulkan: no surface: %d", int(res));
         return false;
     }
+#else
+    if (!SDL_Vulkan_CreateSurface(host::Window(), instance_, nullptr, &surface_)) {
+        surface_ = VK_NULL_HANDLE;
+        if (surface_failures_++ == 0) LOGE("vulkan: no surface: %s", SDL_GetError());
+        return false;
+    }
+#endif
     if (surface_failures_) LOGI("vulkan: surface made after %u tries", surface_failures_ + 1);
     surface_failures_ = 0;
     surface_epoch_ = epoch;
@@ -1711,6 +1740,7 @@ bool VulkanBackend::CreateSwapchain() {
     swap_ = fresh;
     swap_fmt_ = chosen.format;
     swap_extent_ = ci.imageExtent;
+    game::SetWindowSize(swap_extent_.width, swap_extent_.height);
     uint32_t count = 0;
     vkGetSwapchainImagesKHR(dev_, swap_, &count, nullptr);
     swap_images_.resize(count);
@@ -2954,9 +2984,20 @@ Target* VulkanBackend::EnsureTarget(const Surface& s, bool depth) {
     t.depth = depth;
     t.gw = gw;
     t.gh = gh;
-    float sc = TargetScale(key, gw, gh);
-    t.w = std::max(1u, uint32_t(std::lround(gw * sc)));
-    t.h = std::max(1u, uint32_t(std::lround(gh * sc)));
+    // Native square-pixel widescreen render targets (SpeedBreaker-Carbon NativeShape design):
+    // full-scale targets widen horizontally to match the active display aspect (e.g. 1920x1080 on 16:9,
+    // 2560x1080 on 21:9) instead of rendering 4:3 anamorphic (1440x1080) and stretching horizontally.
+    // Must use the exact same full-scale criterion as TargetScale() so any target promoted into full_scale_
+    // matches the frame target's (scx, scy) identically and never triggers repeated reallocations.
+    bool effect = gw < guest_w_ && uint64_t(gw) * guest_h_ == uint64_t(gh) * guest_w_ && !full_scale_.count(key);
+    bool cube = gw == gh && gw < guest_w_ && !full_scale_.count(key);
+    bool full_res = !effect && !cube;
+    float scy = full_res ? scale_ : std::min(scale_, kEffectScale);
+    float guest_aspect = float(guest_w_) / std::max(float(guest_h_), 1.0f);
+    float aspect_x = full_res ? std::max(target_aspect_ / guest_aspect, 1.0f) : 1.0f;
+    float scx = scy * aspect_x;
+    t.w = std::max(1u, uint32_t(std::lround(gw * scx)));
+    t.h = std::max(1u, uint32_t(std::lround(gh * scy)));
     VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                               (depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
     if (!CreateImage(t.img, depth ? depth_fmt_ : kBgra, t.w, t.h, 1, 1, 1, usage, VK_IMAGE_VIEW_TYPE_2D)) {
@@ -3104,7 +3145,7 @@ bool VulkanBackend::Shrink(Image& src, uint32_t w, uint32_t h, Image& down, uint
 Image* VulkanBackend::CopySource(Target& t, Image& down) {
     if (t.depth) return nullptr;
     if (t.w != t.gw || t.h != t.gh) {
-        uint32_t taps = uint32_t(std::ceil(float(t.w) / t.gw - 1e-3f));
+        uint32_t taps = uint32_t(std::ceil(std::max(float(t.w) / t.gw, float(t.h) / t.gh) - 1e-3f));
         return Shrink(t.img, t.gw, t.gh, down, std::max(taps, 1u)) ? &down : nullptr;
     }
     Transition(t.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -3190,7 +3231,7 @@ VkImageView VulkanBackend::BindTargetTexture(const State& s, int stage, const Te
     }
     info.kind = kTex2D;
     Target* rt = draw_rt_;
-    float k = float(t.w) / (t.gw * stages.k[stage]);
+    float k = std::max(float(t.w) / (t.gw * stages.k[stage]), float(t.h) / (t.gh * stages.k[stage]));
     bool blur = rt && t.gw < guest_w_ && rt->gw < guest_w_;
     if (!t.depth && t.gw < guest_w_) stages.small = true;
     if (!t.depth && box && k > kUpscaledMin && rt && rt != &t && rt->gw < guest_w_ / 2 &&
@@ -3485,17 +3526,21 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     }
     // a target and depth of different scales (an effect sized one with the other): the smaller is made again at the
     // frame's scale, as it is from then on
-    if (rt && ds && std::fabs(float(rt->w) / rt->gw - float(ds->w) / ds->gw) > 0.01f) {
-        bool depth_smaller = float(ds->w) / ds->gw < float(rt->w) / rt->gw;
+    if (rt && ds && (std::fabs(float(rt->w) / rt->gw - float(ds->w) / ds->gw) > 0.01f ||
+                     std::fabs(float(rt->h) / rt->gh - float(ds->h) / ds->gh) > 0.01f)) {
+        bool depth_smaller = (float(ds->w) / ds->gw < float(rt->w) / rt->gw) ||
+                             (float(ds->h) / ds->gh < float(rt->h) / rt->gh);
         const Surface& su = depth_smaller ? s.zs : s.rt;
         uint64_t key = TargetMapKey(mem::VirtualFromPhysical(su.data), depth_smaller);
-        LOG_FIRST(16, "vulkan: %s %08X drawn with a %s of another scale, made at the frame's", depth_smaller ? "depth" : "target",
-                  su.data, depth_smaller ? "target" : "depth");
-        full_scale_.insert(key);
-        ReleaseTarget(targets_.find(key));
-        rt = EnsureTarget(s.rt, false);
-        ds = EnsureTarget(s.zs, true);
-        if (rt && ds && (rt->w > ds->w || rt->h > ds->h)) ds = nullptr;
+        if (!full_scale_.count(key)) {
+            LOG_FIRST(16, "vulkan: %s %08X drawn with a %s of another scale, made at the frame's",
+                      depth_smaller ? "depth" : "target", su.data, depth_smaller ? "target" : "depth");
+            full_scale_.insert(key);
+            ReleaseTarget(targets_.find(key));
+            rt = EnsureTarget(s.rt, false);
+            ds = EnsureTarget(s.zs, true);
+            if (rt && ds && (rt->w > ds->w || rt->h > ds->h)) ds = nullptr;
+        }
     }
     if (!rt && !ds) return;
     if (rt && LatchCpuWrite(*rt)) UploadTarget(*rt, s.rt);
@@ -3626,14 +3671,14 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     Target& bt = draw_rt_ ? *draw_rt_ : *draw_ds_;
     float W = float(bt.w), H = float(bt.h);
     SetViewport(0, 0, W, H);
-    float sc = W / size.w;
-    int32_t x0 = int32_t(s.viewport.x * sc), y0 = int32_t(s.viewport.y * sc);
-    int32_t x1 = int32_t((s.viewport.x + s.viewport.w) * sc), y1 = int32_t((s.viewport.y + s.viewport.h) * sc);
+    float scx = W / size.w, scy = H / size.h;
+    int32_t x0 = int32_t(s.viewport.x * scx), y0 = int32_t(s.viewport.y * scy);
+    int32_t x1 = int32_t((s.viewport.x + s.viewport.w) * scx), y1 = int32_t((s.viewport.y + s.viewport.h) * scy);
     if (s.scissor_count) {
-        x0 = std::max(x0, int32_t(s.scissors[0] * sc));
-        y0 = std::max(y0, int32_t(s.scissors[1] * sc));
-        x1 = std::min(x1, int32_t(s.scissors[2] * sc));
-        y1 = std::min(y1, int32_t(s.scissors[3] * sc));
+        x0 = std::max(x0, int32_t(s.scissors[0] * scx));
+        y0 = std::max(y0, int32_t(s.scissors[1] * scy));
+        x1 = std::min(x1, int32_t(s.scissors[2] * scx));
+        y1 = std::min(y1, int32_t(s.scissors[3] * scy));
     }
     SetScissor(std::clamp(x0, 0, int32_t(W)), std::clamp(y0, 0, int32_t(H)), std::clamp(x1, 0, int32_t(W)),
                std::clamp(y1, 0, int32_t(H)));
@@ -3651,9 +3696,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
 }
 
 VkRect2D ScaledRect(const Target& t, int x0, int y0, int x1, int y1) {
-    float sc = float(t.w) / t.gw;
-    int32_t l = std::clamp(int32_t(x0 * sc), 0, int32_t(t.w)), tp = std::clamp(int32_t(y0 * sc), 0, int32_t(t.h));
-    int32_t r = std::clamp(int32_t(x1 * sc), 0, int32_t(t.w)), b = std::clamp(int32_t(y1 * sc), 0, int32_t(t.h));
+    float scx = float(t.w) / t.gw, scy = float(t.h) / t.gh;
+    int32_t l = std::clamp(int32_t(x0 * scx), 0, int32_t(t.w)), tp = std::clamp(int32_t(y0 * scy), 0, int32_t(t.h));
+    int32_t r = std::clamp(int32_t(x1 * scx), 0, int32_t(t.w)), b = std::clamp(int32_t(y1 * scy), 0, int32_t(t.h));
     return {{l, tp}, {uint32_t(std::max(r - l, 0)), uint32_t(std::max(b - tp, 0))}};
 }
 
@@ -3731,11 +3776,11 @@ void VulkanBackend::Copy(const Surface& src, const Surface& dst, uint32_t count,
     Target* dst_t = EnsureTarget(dst, false);
     src_t = FindTarget(src, false);
     if (!dst_t || !src_t || src_t == dst_t) return;
-    float dst_scale = float(dst_t->w) / dst_t->gw;
+    float dst_scx = float(dst_t->w) / dst_t->gw, dst_scy = float(dst_t->h) / dst_t->gh;
     bool listed = count && src_rects;
     // of different scales (an effect sized target, TargetScale): drawn over, in guest coordinates
-    float src_scale = float(src_t->w) / src_t->gw;
-    if (std::fabs(src_scale - dst_scale) > 0.01f) {
+    float src_scx = float(src_t->w) / src_t->gw, src_scy = float(src_t->h) / src_t->gh;
+    if (std::fabs(src_scx - dst_scx) > 0.01f || std::fabs(src_scy - dst_scy) > 0.01f) {
         for (uint32_t i = 0, n = listed ? count : 1; i < n; i++) {
             int32_t l = 0, t = 0, r = int32_t(src_t->gw), b = int32_t(src_t->gh), dx = 0, dy = 0;
             if (listed) {
@@ -3747,7 +3792,7 @@ void VulkanBackend::Copy(const Surface& src, const Surface& dst, uint32_t count,
             float uv[4] = {float(l) / src_t->gw, float(t) / src_t->gh, float(r - l) / src_t->gw, float(b - t) / src_t->gh};
             VkRect2D to = ScaledRect(*dst_t, dx, dy, dx + r - l, dy + b - t);
             if (!to.extent.width || !to.extent.height) continue;
-            uint32_t taps = uint32_t(std::max(1.0f, std::ceil(src_scale / dst_scale - 1e-3f)));
+            uint32_t taps = uint32_t(std::max(1.0f, std::ceil(std::max(src_scx / dst_scx, src_scy / dst_scy) - 1e-3f)));
             Blit(dst_t->img, to, src_t->img, uv, {.alpha = true, .taps = taps});
         }
         dst_t->drawn = true, dst_t->writes++;
@@ -3761,17 +3806,17 @@ void VulkanBackend::Copy(const Surface& src, const Surface& dst, uint32_t count,
         uint32_t l = 0, t = 0, r = std::min(src_t->w, dst_t->w), b = std::min(src_t->h, dst_t->h), dx = 0, dy = 0;
         if (listed) {
             GuestRect g = ReadGuestRect(src_rects, i);
-            l = ScaleUnsigned(g.left, dst_scale);
-            t = ScaleUnsigned(g.top, dst_scale);
-            r = std::min(ScaleUnsigned(g.right, dst_scale), src_t->w);
-            b = std::min(ScaleUnsigned(g.bottom, dst_scale), src_t->h);
+            l = ScaleUnsigned(g.left, dst_scx);
+            t = ScaleUnsigned(g.top, dst_scy);
+            r = std::min(ScaleUnsigned(g.right, dst_scx), src_t->w);
+            b = std::min(ScaleUnsigned(g.bottom, dst_scy), src_t->h);
             dx = l;
             dy = t;
             if (dst_points) {
                 int32_t px, py;
                 ReadGuestPoint(dst_points, i, px, py);
-                dx = ScaleUnsigned(px, dst_scale);
-                dy = ScaleUnsigned(py, dst_scale);
+                dx = ScaleUnsigned(px, dst_scx);
+                dy = ScaleUnsigned(py, dst_scy);
             }
         }
         if (r <= l || b <= t || dx >= dst_t->w || dy >= dst_t->h) continue;
@@ -4075,7 +4120,8 @@ void VulkanBackend::ReleaseOldTextures() {
 
 void VulkanBackend::ApplySettings() {
     float want = app::RenderScale(guest_h_);
-    if (std::fabs(want - scale_) <= 1e-4f) return;
+    float want_aspect = game::Aspect();
+    if (std::fabs(want - scale_) <= 1e-4f && std::fabs(want_aspect - target_aspect_) <= 1e-4f) return;
     Submit(true, false);
     for (auto& [key, t] : targets_) {
         Retire(t.img);
@@ -4087,7 +4133,9 @@ void VulkanBackend::ApplySettings() {
     full_scale_.clear();
     draw_rt_ = draw_ds_ = nullptr;
     scale_ = want;
-    LOGI("vulkan: render scale %.3f", scale_);
+    target_aspect_ = want_aspect;
+    LOGR("vulkan: render scale %.3f, aspect %.4f (native %.0fx%.0f)", scale_, target_aspect_,
+         std::round(guest_h_ * scale_ * target_aspect_), std::round(guest_h_ * scale_));
 }
 
 void VulkanBackend::SavePipelineCache() {

@@ -1,7 +1,9 @@
 // The game on Android: its files or a disc image (.iso) in the MostWanted folder on the phone's storage or on an SD
 // card (all files access granted) or in the app's own assets folder. The xbe must be the one this build was recompiled
 // from: the disc's USA and Europe releases share it.
+#ifdef __ANDROID__
 #include <jni.h>
+#endif
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_system.h>
@@ -30,6 +32,7 @@ namespace fs = std::filesystem;
 using host::kShared;
 constexpr const char* kVolumes = "/storage";
 
+#ifdef __ANDROID__
 // the MostWanted folders MostWantedActivity has from Android's storage volumes, which some phones don't show in
 // /storage
 std::vector<fs::path> ActivityCardFolders() {
@@ -90,6 +93,25 @@ std::vector<fs::path> AssetFolders() {
     out.push_back(ExeDir() / "assets");
     return out;
 }
+#else
+std::vector<fs::path> RemovableFolders() { return {}; }
+
+std::vector<fs::path> AssetFolders() {
+    std::vector<fs::path> out;
+    if (const char* d = std::getenv("CARBON_GAME_DIR"); d && *d) out.emplace_back(d);
+    out.push_back(ExeDir() / "game");
+    out.push_back(ExeDir() / "iso");
+    out.push_back(ExeDir() / "assets");
+    out.push_back(fs::current_path() / "iso");
+    out.push_back(fs::current_path() / "assets");
+    if (const char* h = std::getenv("HOME"); h && *h) {
+        out.push_back(fs::path(h) / "Games" / "Carbon");
+        out.push_back(fs::path(h) / "Games" / "NFSCarbon");
+        out.push_back(fs::path(h) / ".local" / "share" / "nfs-carbon" / "game");
+    }
+    return out;
+}
+#endif
 
 std::string Sha1(const std::vector<uint8_t>& data) {
     alignas(8) uint8_t ctx[128];
@@ -256,11 +278,24 @@ int Search(GameFiles& game) {
 }  // namespace
 
 bool FindGame(GameFiles& game) {
+#ifdef __ANDROID__
     for (;;) {
         int found = Search(game);
         if (found) return found > 0;
         WaitForGame();
     }
+#else
+    int found = Search(game);
+    if (!found) {
+        std::string where;
+        for (const fs::path& p : AssetFolders()) where += "\n  " + p.string();
+        LOGE("game: no game files found in:%s", where.c_str());
+        std::string text = "Need for Speed: Carbon game files were not found.\n\nPut your .iso (or default.xbe + NFS folder) in:\n  " +
+                           (ExeDir() / "game").string() + "\nor set CARBON_GAME_DIR.";
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Need for Speed: Carbon", text.c_str(), nullptr);
+    }
+    return found > 0;
+#endif
 }
 
 }  // namespace app

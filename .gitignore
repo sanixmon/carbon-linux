@@ -22,9 +22,13 @@
 /iso/
 /Iso/
 /extracted/
+*.iso
+*.xbe
+*.7z
 
 # runtime files
 mostwanted.toml
+carbon.toml
 /logs/
 /hdd/
 /CrashDumps/

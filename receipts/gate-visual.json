@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.0",
+  "portify_version": "2.2.0",
+  "repo_commit": "83b14e9",
+  "repo_dirty": true,
+  "command": "visual",
+  "lane": "static",
+  "timestamp": "2026-12-17T17:18:19.351Z",
+  "checkpoint": "intro_fmv",
+  "visual_outcome": "pass",
+  "frame_stats": {
+    "dominant": 0.222,
+    "entropy": 4.0125,
+    "colors": 596,
+    "mean_luma": 35.77,
+    "samples": 518400
+  },
+  "motion_diff": null,
+  "result": "PASSED",
+  "passed": true,
+  "required_checks": [
+    "visual.sanity"
+  ],
+  "checks": [
+    {
+      "id": "visual.sanity",
+      "status": "pass",
+      "message": "Visual sanity passed: dominant=0.222, entropy=4.0125, colors=596"
+    }
+  ],
+  "artifacts": [
+    "/home/sanimon/.gemini/antigravity-cli/brain/22bf156a-fb6c-4cad-b631-4f24b7eb5e5d/scratch/carbon_boot_shot.png"
+  ],
+  "digest_sha256": "6fa6e0a755ebc7820c046347d20f30b9b9ad54e50e71675b2dba31818be132d7"
+}

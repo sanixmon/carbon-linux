@@ -1,0 +1,110 @@
+{
+  "schema_version": "1.0",
+  "portify_version": "2.2.0",
+  "repo_commit": "83b14e9",
+  "repo_dirty": true,
+  "command": "doctor",
+  "lane": "static",
+  "timestamp": "2026-12-17T17:09:46.202Z",
+  "feasibility": "feasible",
+  "result": "PASSED",
+  "passed": true,
+  "required_checks": [
+    "schema.port-plan",
+    "schema.port-profile",
+    "schema.controls",
+    "doctor.vfs-case-collisions"
+  ],
+  "feasibility_scores": {
+    "recommended_path": "decomp-reimpl",
+    "ranked_paths": [
+      {
+        "path": "decomp-reimpl",
+        "score": 88,
+        "tier": "recommended"
+      },
+      {
+        "path": "embedded-emulator",
+        "score": 85,
+        "tier": "recommended"
+      },
+      {
+        "path": "engine-rebuild",
+        "score": 78,
+        "tier": "recommended"
+      },
+      {
+        "path": "pivot-delta",
+        "score": 75,
+        "tier": "recommended"
+      },
+      {
+        "path": "static-recomp",
+        "score": 45,
+        "tier": "viable"
+      },
+      {
+        "path": "engine-runtime-swap",
+        "score": 5,
+        "tier": "blocked"
+      }
+    ],
+    "abi_bridge_advisory": null
+  },
+  "matched_patterns": [],
+  "checks": [
+    {
+      "id": "schema.port-plan",
+      "status": "pass",
+      "message": "port-plan.json valid (JSON Schema + cross-field target rules)"
+    },
+    {
+      "id": "schema.port-profile",
+      "status": "pass",
+      "message": "port-profile.json valid (JSON Schema + game_id match)"
+    },
+    {
+      "id": "schema.controls",
+      "status": "pass",
+      "message": "controls.json valid (JSON Schema, all targets >= 48dp, all actions declared)"
+    },
+    {
+      "id": "controls.hook-verification",
+      "status": "warn",
+      "message": "2 state(s) not yet runtime-hook verified (gameplay, menu); use manual layout switcher until portify trace --approve passes"
+    },
+    {
+      "id": "schema.recipegame",
+      "status": "pass",
+      "message": "recipegame.json valid"
+    },
+    {
+      "id": "doctor.code-origin",
+      "status": "pass",
+      "message": "code_origin 'source' compatible with path 'static-recomp'"
+    },
+    {
+      "id": "doctor.arm64-deps",
+      "status": "pass",
+      "message": "All declared dependencies verified or stubbed for arm64"
+    },
+    {
+      "id": "doctor.source-image",
+      "status": "pass",
+      "message": "Detected Console/PC Optical disc 'Need for Speed - Carbon (USA).xiso.iso' (2893.1 MB, 2048-byte ISO9660, CD001 at 0x8001)."
+    },
+    {
+      "id": "doctor.vfs-case-collisions",
+      "status": "pass",
+      "message": "No case-sensitivity path collisions detected"
+    },
+    {
+      "id": "doctor.page-size-4096",
+      "status": "warn",
+      "message": "Potential hardcoded 4096 page-size assumptions in: native/vulkan.cpp, sdk/runtime/gpu/d3d12.cpp, sdk/runtime/kernel/boot.cpp, sdk/runtime/kernel/kernel.h, src/carbon/carbon.cpp, src/sound/buffers.cpp",
+      "repair_hint": "Replace hardcoded 4096 with sysconf(_SC_PAGESIZE) for 16 KB Android devices."
+    }
+  ],
+  "artifacts": [],
+  "digest_sha256": "48f9904a44695613dd1715b95600ee7a6dbf423d418ea367a7ee059f7b81f680"
+}

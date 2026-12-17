@@ -1,0 +1,82 @@
+{
+  "schema_version": "1.0",
+  "game_id": "carbon-linux",
+  "updated_at": "2026-12-17T17:18:19.590Z",
+  "repo_commit": "83b14e9",
+  "apk_sha256": null,
+  "gates": {
+    "BOOT": {
+      "status": "pass",
+      "reason": "Verified native Linux x86_64 ELF boot from Xbox ISO on Intel UHD 620 Vulkan 1.4 (960 frames at 60 fps)",
+      "receipt": null,
+      "updated_at": "2026-12-17T17:18:19.437Z",
+      "repo_commit": "83b14e9",
+      "apk_sha256": null
+    },
+    "VISUAL": {
+      "status": "pass",
+      "reason": "Verified intro FMV frame via portify visual",
+      "receipt": null,
+      "updated_at": "2026-12-17T17:18:19.517Z",
+      "repo_commit": "83b14e9",
+      "apk_sha256": null
+    },
+    "INPUT": {
+      "status": "not_run",
+      "reason": "Not yet executed",
+      "receipt": null,
+      "updated_at": null,
+      "repo_commit": null,
+      "apk_sha256": null
+    },
+    "AUDIO": {
+      "status": "not_run",
+      "reason": "Not yet executed",
+      "receipt": null,
+      "updated_at": null,
+      "repo_commit": null,
+      "apk_sha256": null
+    },
+    "VIDEO": {
+      "status": "pass",
+      "reason": "Verified FEAnyMovie.fng intro video playback at 60 fps",
+      "receipt": null,
+      "updated_at": "2026-12-17T17:18:19.590Z",
+      "repo_commit": "83b14e9",
+      "apk_sha256": null
+    },
+    "LIFECYCLE": {
+      "status": "not_run",
+      "reason": "Not yet executed",
+      "receipt": null,
+      "updated_at": null,
+      "repo_commit": null,
+      "apk_sha256": null
+    },
+    "PARITY": {
+      "status": "not_run",
+      "reason": "Not yet executed",
+      "receipt": null,
+      "updated_at": null,
+      "repo_commit": null,
+      "apk_sha256": null
+    },
+    "SOAK": {
+      "status": "not_run",
+      "reason": "Not yet executed",
+      "receipt": null,
+      "updated_at": null,
+      "repo_commit": null,
+      "apk_sha256": null
+    }
+  },
+  "human_signoff": {
+    "approved": false,
+    "reviewer": "",
+    "date": "",
+    "notes": "CLI cannot auto-grant PLAYABLE_OK; human playtest signoff is required.",
+    "repo_commit": "",
+    "apk_sha256": null
+  },
+  "playable_ok": false
+}

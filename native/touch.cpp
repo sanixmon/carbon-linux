@@ -1845,6 +1845,9 @@ void DrawEditorBar(ImDrawList* dl, float th) {
 void Draw() {
     std::lock_guard lock(g_lock);
     EnsureLayout();
+#ifndef __ANDROID__
+    if (!g_editing) return;
+#endif
     bool editing = g_editing;
     float h = Height();
     float th = std::max(2.0f, h / 360.0f);

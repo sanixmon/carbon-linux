@@ -25,14 +25,25 @@ else()
 endif()
 
 # the recompiled code and the xbe it came from
-set(XBE_GENERATED ${REPO}/generated/game CACHE PATH "the recompiled code of default.xbe")
+if(ANDROID)
+    set(XBE_GENERATED ${REPO}/generated/game CACHE PATH "the recompiled code of default.xbe")
+    set(XBE_CONFIG ${REPO}/config/game.toml CACHE FILEPATH "the recompiler input used to make XBE_GENERATED")
+    set(XBE_GAME_DIR game CACHE STRING "the per-game hook directory under src")
+else()
+    set(XBE_GENERATED ${REPO}/generated/carbon CACHE PATH "the recompiled code of default.xbe")
+    set(XBE_CONFIG ${REPO}/config/carbon.toml CACHE FILEPATH "the recompiler input used to make XBE_GENERATED")
+    set(XBE_GAME_DIR carbon CACHE STRING "the per-game hook directory under src")
+    set(XBE_SHARED_DIR "Carbon" CACHE STRING "shared folder name")
+    set(XBE_GAME_LABEL "Need for Speed: Carbon" CACHE STRING "game display label")
+    set(XBE_SETTINGS "carbon.toml" CACHE STRING "settings filename")
+    set(XBE_LOG "carbon" CACHE STRING "log filename prefix")
+endif()
 set(XBE_IMAGE ${REPO}/assets/default.xbe CACHE FILEPATH "the xbe it was recompiled from")
-set(XBE_CONFIG ${REPO}/config/game.toml CACHE FILEPATH "the recompiler input used to make XBE_GENERATED")
 set(XBE_CONFIG ${XBE_CONFIG} CACHE PATH "" FORCE)
 set(GEN ${XBE_GENERATED})
 set(XBE ${XBE_IMAGE})
 if(NOT EXISTS ${GEN}/x86_func_mapping.cpp OR NOT EXISTS ${XBE})
-    message(FATAL_ERROR "No recompiled code: put the game in assets/ or iso/ and run build.bat, it writes generated/game")
+    message(FATAL_ERROR "No recompiled code: put the game in assets/ or iso/ and run xbe_recomp, it writes ${GEN}")
 endif()
 file(STRINGS ${XBE_CONFIG} GAME_PARTITIONS REGEX "^partitions *=")
 string(REGEX MATCH "[0-9]+" GAME_PARTITIONS "${GAME_PARTITIONS}")
@@ -60,18 +71,23 @@ add_custom_target(update_build_info ALL
                   BYPRODUCTS ${BUILD_INFO_HEADER}
                   COMMENT "Updating build_info.h")
 
-# dependencies: SDL3 from the checkout Gradle makes (its Java side goes into the APK), the rest fetched
-set(SDL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/SDL)
-if(NOT EXISTS ${SDL_DIR}/CMakeLists.txt)
-    message(FATAL_ERROR "SDL3 is missing from ${SDL_DIR}: the Gradle build clones it")
+if(ANDROID)
+    # dependencies: SDL3 from the checkout Gradle makes (its Java side goes into the APK), the rest fetched
+    set(SDL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/SDL)
+    if(NOT EXISTS ${SDL_DIR}/CMakeLists.txt)
+        message(FATAL_ERROR "SDL3 is missing from ${SDL_DIR}: the Gradle build clones it")
+    endif()
+    set(SDL_SHARED ON CACHE BOOL "" FORCE)
+    set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_RENDER OFF CACHE BOOL "" FORCE)
+    set(SDL_GPU OFF CACHE BOOL "" FORCE)
+    set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
+    add_subdirectory(${SDL_DIR} ${CMAKE_CURRENT_BINARY_DIR}/SDL EXCLUDE_FROM_ALL)
+else()
+    find_package(SDL3 REQUIRED)
+    find_package(Threads REQUIRED)
 endif()
-set(SDL_SHARED ON CACHE BOOL "" FORCE)
-set(SDL_STATIC OFF CACHE BOOL "" FORCE)
-set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
-set(SDL_RENDER OFF CACHE BOOL "" FORCE)
-set(SDL_GPU OFF CACHE BOOL "" FORCE)
-set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
-add_subdirectory(${SDL_DIR} ${CMAKE_CURRENT_BINARY_DIR}/SDL EXCLUDE_FROM_ALL)
 
 set(ENABLE_OPT OFF CACHE BOOL "" FORCE)
 set(ENABLE_HLSL ON CACHE BOOL "" FORCE)
@@ -84,15 +100,17 @@ FetchContent_Declare(glslang GIT_REPOSITORY https://github.com/KhronosGroup/glsl
 FetchContent_Declare(tomlplusplus GIT_REPOSITORY https://github.com/marzer/tomlplusplus.git GIT_TAG v3.4.0 GIT_SHALLOW TRUE)
 FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git GIT_TAG v1.91.0 GIT_SHALLOW TRUE)
 FetchContent_Declare(volk GIT_REPOSITORY https://github.com/zeux/volk.git GIT_TAG vulkan-sdk-1.3.296.0 GIT_SHALLOW TRUE)
-FetchContent_Declare(adrenotools GIT_REPOSITORY https://github.com/bylaws/libadrenotools.git GIT_TAG master GIT_SHALLOW TRUE)
-FetchContent_MakeAvailable(glslang tomlplusplus imgui volk adrenotools)
+if(ANDROID)
+    FetchContent_Declare(adrenotools GIT_REPOSITORY https://github.com/bylaws/libadrenotools.git GIT_TAG master GIT_SHALLOW TRUE)
+    FetchContent_MakeAvailable(glslang tomlplusplus imgui volk adrenotools)
+else()
+    FetchContent_MakeAvailable(glslang tomlplusplus imgui volk)
+endif()
 
 # the SDK's runtime but its Windows parts, and those the game replaces (src/sound, src/d3d)
 file(GLOB RUNTIME_SOURCES ${SDK}/runtime/*/*.cpp)
 list(FILTER RUNTIME_SOURCES EXCLUDE REGEX
      "/runtime/app/|/core/input\\.cpp$|/gpu/(d3d12|render_thread)\\.cpp$|/audio/xaudio2\\.cpp$|/xdk/(dsound|d3d8)\\.cpp$")
-# the game's sources: Direct3D 8, sound and settings, plus the per-game hooks in src/<XBE_GAME_DIR> (game: Most Wanted)
-set(XBE_GAME_DIR game CACHE STRING "the per-game hook directory under src")
 # and the HUD layout when the game folder has one (Most Wanted's stays its own, unbuilt: its FEng is not hooked)
 file(GLOB GAME_HOST_SOURCES CONFIGURE_DEPENDS ${GAME}/d3d/*.cpp ${GAME}/sound/*.cpp ${GAME}/common/*.cpp ${GAME}/${XBE_GAME_DIR}/*.cpp)
 if(EXISTS ${GAME}/${XBE_GAME_DIR}/dump.h)
@@ -102,56 +120,107 @@ file(GLOB ANDROID_SOURCES CONFIGURE_DEPENDS ${NATIVE}/*.cpp)
 set(IMGUI_SOURCES ${imgui_SOURCE_DIR}/imgui.cpp ${imgui_SOURCE_DIR}/imgui_draw.cpp ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp)
 
-add_library(main SHARED ${RUNTIME_SOURCES} ${GAME_HOST_SOURCES} ${ANDROID_SOURCES} ${GEN_SOURCES} ${IMGUI_SOURCES}
-            ${volk_SOURCE_DIR}/volk.c ${CMAKE_CURRENT_BINARY_DIR}/image_sha1.cpp)
-add_dependencies(main update_build_info)
+set(XBE_RECOMP_JOBS 0 CACHE STRING "Cap parallel compiles of generated x86_recomp.*.cpp via Ninja pool (0=uncapped)")
+if(XBE_RECOMP_JOBS GREATER 0)
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS "xbe_recomp=${XBE_RECOMP_JOBS}")
+endif()
+
+if(ANDROID)
+    add_library(main SHARED ${RUNTIME_SOURCES} ${GAME_HOST_SOURCES} ${ANDROID_SOURCES} ${GEN_SOURCES} ${IMGUI_SOURCES}
+                ${volk_SOURCE_DIR}/volk.c ${CMAKE_CURRENT_BINARY_DIR}/image_sha1.cpp)
+    set(MAIN_TARGET main)
+else()
+    add_library(carbon_recomp STATIC ${GEN_SOURCES})
+    target_include_directories(carbon_recomp PRIVATE ${NATIVE}/compat ${SDK}/harness/compat ${SDK}/runtime ${GEN})
+    target_compile_options(carbon_recomp PRIVATE -O2 -w -fno-strict-aliasing -fsigned-char)
+    if(XBE_RECOMP_JOBS GREATER 0)
+        set_property(TARGET carbon_recomp PROPERTY JOB_POOL_COMPILE xbe_recomp)
+    endif()
+    add_executable(nfs-carbon ${RUNTIME_SOURCES} ${GAME_HOST_SOURCES} ${ANDROID_SOURCES} ${IMGUI_SOURCES}
+                   ${volk_SOURCE_DIR}/volk.c ${CMAKE_CURRENT_BINARY_DIR}/image_sha1.cpp)
+    target_link_libraries(nfs-carbon PRIVATE carbon_recomp)
+    set(MAIN_TARGET nfs-carbon)
+endif()
+
+add_dependencies(${MAIN_TARGET} update_build_info)
 # compat/ for the SDK's x86 header, the SDK harness's for the Winsock and DXGI names its portable runtime uses
-target_include_directories(main PRIVATE ${NATIVE}/compat ${SDK}/harness/compat ${NATIVE} ${GAME} ${SDK}/runtime ${GEN}
-                           ${CMAKE_CURRENT_BINARY_DIR} ${glslang_SOURCE_DIR} ${volk_SOURCE_DIR}
-                           ${adrenotools_SOURCE_DIR}/include)
-target_include_directories(main SYSTEM PRIVATE ${imgui_SOURCE_DIR})
+target_include_directories(${MAIN_TARGET} PRIVATE ${NATIVE}/compat ${SDK}/harness/compat ${NATIVE} ${GAME} ${SDK}/runtime ${GEN}
+                           ${CMAKE_CURRENT_BINARY_DIR} ${glslang_SOURCE_DIR} ${volk_SOURCE_DIR})
+if(ANDROID)
+    target_include_directories(${MAIN_TARGET} PRIVATE ${adrenotools_SOURCE_DIR}/include)
+endif()
+target_include_directories(${MAIN_TARGET} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
 # x86 chars are signed, as the game's code and the runtime were written for
 set(XBE_PGO_MODE "" CACHE STRING "PGO mode: generate or use")
 set(XBE_PGO_PROFILE "" CACHE FILEPATH "Merged .profdata path for XBE_PGO_MODE=use")
+option(XBE_THINLTO "Enable ThinLTO" ${ANDROID})
 if(XBE_PGO_MODE STREQUAL "generate")
-    target_compile_options(main PRIVATE -fno-strict-aliasing -fsigned-char -ffunction-sections -fdata-sections -fprofile-generate)
-    target_compile_definitions(main PRIVATE XBE_PGO_GENERATE=1)
+    target_compile_options(${MAIN_TARGET} PRIVATE -fno-strict-aliasing -fsigned-char -ffunction-sections -fdata-sections -fprofile-generate)
+    target_compile_definitions(${MAIN_TARGET} PRIVATE XBE_PGO_GENERATE=1)
 elseif(XBE_PGO_MODE STREQUAL "use")
     if(NOT XBE_PGO_PROFILE OR NOT EXISTS "${XBE_PGO_PROFILE}")
         message(FATAL_ERROR "XBE_PGO_MODE=use requires existing XBE_PGO_PROFILE")
     endif()
-    target_compile_options(main PRIVATE -fno-strict-aliasing -fsigned-char -ffunction-sections -fdata-sections -flto=thin
+    target_compile_options(${MAIN_TARGET} PRIVATE -fno-strict-aliasing -fsigned-char -ffunction-sections -fdata-sections
                            -fprofile-use=${XBE_PGO_PROFILE} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date)
+    if(XBE_THINLTO)
+        target_compile_options(${MAIN_TARGET} PRIVATE -flto=thin)
+    endif()
 else()
-    target_compile_options(main PRIVATE -fno-strict-aliasing -fsigned-char -ffunction-sections -fdata-sections -flto=thin)
+    target_compile_options(${MAIN_TARGET} PRIVATE -fno-strict-aliasing -fsigned-char -ffunction-sections -fdata-sections)
+    if(XBE_THINLTO)
+        target_compile_options(${MAIN_TARGET} PRIVATE -flto=thin)
+    endif()
 endif()
 set(HOST_SOURCES ${RUNTIME_SOURCES} ${GAME_HOST_SOURCES} ${ANDROID_SOURCES})
 set_source_files_properties(${HOST_SOURCES} PROPERTIES COMPILE_OPTIONS "-include;${NATIVE}/compat/crt.h")
-set_source_files_properties(${GEN_SOURCES} PROPERTIES
-    COMPILE_OPTIONS "-O2;-w;-fno-strict-aliasing;-fsigned-char")
+if(ANDROID)
+    set_source_files_properties(${GEN_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "-O2;-w;-fno-strict-aliasing;-fsigned-char")
+endif()
 set_source_files_properties(${NATIVE}/vk_shader.cpp PROPERTIES COMPILE_DEFINITIONS ENABLE_HLSL)
-set_source_files_properties(${NATIVE}/vulkan.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp ${volk_SOURCE_DIR}/volk.c
-    PROPERTIES COMPILE_DEFINITIONS "VK_NO_PROTOTYPES;VK_USE_PLATFORM_ANDROID_KHR;IMGUI_IMPL_VULKAN_NO_PROTOTYPES")
-target_link_libraries(main PRIVATE SDL3::SDL3 tomlplusplus::tomlplusplus glslang glslang-default-resource-limits
-                      adrenotools dl android log)
+if(ANDROID)
+    set_source_files_properties(${NATIVE}/vulkan.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp ${volk_SOURCE_DIR}/volk.c
+        PROPERTIES COMPILE_DEFINITIONS "VK_NO_PROTOTYPES;VK_USE_PLATFORM_ANDROID_KHR;IMGUI_IMPL_VULKAN_NO_PROTOTYPES")
+    target_link_libraries(${MAIN_TARGET} PRIVATE SDL3::SDL3 tomlplusplus::tomlplusplus glslang glslang-default-resource-limits
+                          adrenotools dl android log)
+else()
+    set_source_files_properties(${NATIVE}/vulkan.cpp ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp ${volk_SOURCE_DIR}/volk.c
+        PROPERTIES COMPILE_DEFINITIONS "VK_NO_PROTOTYPES;IMGUI_IMPL_VULKAN_NO_PROTOTYPES")
+    target_link_libraries(${MAIN_TARGET} PRIVATE SDL3::SDL3 tomlplusplus::tomlplusplus glslang glslang-default-resource-limits
+                          dl Threads::Threads)
+endif()
 # -PverboseLog: the info lines in the log of a release build too
 option(XBE_VERBOSE_LOG "log info lines in a release build" OFF)
 if(XBE_VERBOSE_LOG)
-    target_compile_definitions(main PRIVATE XBE_VERBOSE_LOG)
+    target_compile_definitions(${MAIN_TARGET} PRIVATE XBE_VERBOSE_LOG)
 endif()
 # the game's folder, name, settings file and log prefix (app/build.gradle's -Pgame); without them Most Wanted's
 if(XBE_SHARED_DIR)
-    target_compile_definitions(main PRIVATE XBE_SHARED_DIR="${XBE_SHARED_DIR}" XBE_GAME_LABEL="${XBE_GAME_LABEL}"
+    target_compile_definitions(${MAIN_TARGET} PRIVATE XBE_SHARED_DIR="${XBE_SHARED_DIR}" XBE_GAME_LABEL="${XBE_GAME_LABEL}"
                                XBE_SETTINGS="${XBE_SETTINGS}" XBE_LOG="${XBE_LOG}")
 endif()
-# 16 KB pages, as Android 15 devices may have
-if(XBE_PGO_MODE STREQUAL "generate")
-    target_link_options(main PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections -fprofile-generate)
-elseif(XBE_PGO_MODE STREQUAL "use")
-    target_link_options(main PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections -flto=thin -Wl,--icf=safe
-                        -Wl,--thinlto-cache-dir=${CMAKE_CURRENT_BINARY_DIR}/thinlto-cache
-                        -fprofile-use=${XBE_PGO_PROFILE})
+if(ANDROID)
+    # 16 KB pages, as Android 15 devices may have
+    if(XBE_PGO_MODE STREQUAL "generate")
+        target_link_options(${MAIN_TARGET} PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections -fprofile-generate)
+    elseif(XBE_PGO_MODE STREQUAL "use")
+        target_link_options(${MAIN_TARGET} PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections -flto=thin -Wl,--icf=safe
+                            -Wl,--thinlto-cache-dir=${CMAKE_CURRENT_BINARY_DIR}/thinlto-cache
+                            -fprofile-use=${XBE_PGO_PROFILE})
+    else()
+        target_link_options(${MAIN_TARGET} PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections -flto=thin -Wl,--icf=safe
+                            -Wl,--thinlto-cache-dir=${CMAKE_CURRENT_BINARY_DIR}/thinlto-cache)
+    endif()
 else()
-    target_link_options(main PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections -flto=thin -Wl,--icf=safe
-                        -Wl,--thinlto-cache-dir=${CMAKE_CURRENT_BINARY_DIR}/thinlto-cache)
+    target_link_options(${MAIN_TARGET} PRIVATE -fuse-ld=lld -Wl,--gc-sections)
+    if(XBE_PGO_MODE STREQUAL "generate")
+        target_link_options(${MAIN_TARGET} PRIVATE -fprofile-generate)
+    elseif(XBE_PGO_MODE STREQUAL "use")
+        target_link_options(${MAIN_TARGET} PRIVATE -fprofile-use=${XBE_PGO_PROFILE})
+    endif()
+    if(XBE_THINLTO)
+        target_link_options(${MAIN_TARGET} PRIVATE -flto=thin -Wl,--thinlto-jobs=2
+                            -Wl,--thinlto-cache-dir=${CMAKE_CURRENT_BINARY_DIR}/thinlto-cache)
+    endif()
 endif()

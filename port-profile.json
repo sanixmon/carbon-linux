@@ -1,0 +1,65 @@
+{
+  "schema_version": "1.0",
+  "game": {
+    "id": "carbon-linux",
+    "title": "carbon-linux",
+    "code_origin": "source",
+    "license": "UNKNOWN"
+  },
+  "baseline": {
+    "repo_commit": "83b14e9",
+    "toolchain": {
+      "ndk": "r28",
+      "sdl": "3"
+    }
+  },
+  "ports": [
+    {
+      "from": "xbox",
+      "to": "linux-x64",
+      "path": "static-recomp",
+      "status": "in_progress",
+      "recorded_at": "2026-12-17"
+    }
+  ],
+  "layers": [
+    {
+      "name": "game_logic",
+      "portability": "unknown",
+      "evidence": []
+    },
+    {
+      "name": "renderer",
+      "api": "unknown",
+      "portability": "unknown",
+      "evidence": []
+    },
+    {
+      "name": "window_input",
+      "portability": "platform_specific",
+      "evidence": []
+    },
+    {
+      "name": "audio",
+      "portability": "unknown",
+      "evidence": []
+    },
+    {
+      "name": "vfs_saves",
+      "portability": "adapt",
+      "evidence": []
+    }
+  ],
+  "assumptions": [
+    {
+      "claim": "little_endian",
+      "verified": false
+    }
+  ],
+  "dependencies": [],
+  "patches": [],
+  "assets": {
+    "manifest": "assets.manifest.json",
+    "profiles": []
+  }
+}

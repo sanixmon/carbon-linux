@@ -1,6 +1,8 @@
 // Need for Speed: Carbon boots on the host's XDK like Most Wanted does, but every hook in src/game is cut for Most Wanted's
 // addresses. Until Carbon's are found these are the calls the common code makes, doing nothing
+#ifdef __ANDROID__
 #include <android/log.h>
+#endif
 #include <cctype>
 #include <cstring>
 #include <string>
@@ -21,10 +23,11 @@ uint32_t HostThunk(X86Func* fn);
 
 namespace game {
 
-// Carbon's widescreen:
+// Carbon's actual widescreen (ported from SpeedBreaker-Carbon's Hor+ / Vert+ design):
 // 0x45D294: byte flag set when widescreen is enabled at boot (mov al, [0x45D294]; and al, 1; ret at 0x22C130)
-// 0x3F98E0: float width transform (853.0f), read by front-end and HUD transform (0x10F094, 0x111749)
-constexpr uint32_t kVideoFlags = 0x45D294, kWideWidth = 0x3F98E0;
+// 0x3F98E0: float width transform (853.0f), read by front-end and HUD transform (0x10F092, 0x111747)
+// 0x3AE688: float height numerator (448.0f), read ONLY by front-end and HUD transform (0x10F0C7, 0x111770)
+constexpr uint32_t kVideoFlags = 0x45D294, kWideWidth = 0x3F98E0, kWideHeight = 0x3AE688;
 
 // Check that an entire guest byte range [va, va + size) is non-null and backed by committed pages.
 bool IsCommittedRange(uint32_t va, uint32_t size) {
@@ -38,12 +41,30 @@ bool IsCommittedRange(uint32_t va, uint32_t size) {
 }
 
 void WidenAspect() {
-    if (!mem::IsCommitted(kVideoFlags) || !(kernel::G<uint8_t>(kVideoFlags) & 1)) return;
-    if (!IsCommittedRange(kWideWidth, 4)) return;
-    float w = 480.0f * Aspect();
-    uint32_t bits;
-    std::memcpy(&bits, &w, 4);
-    kernel::W32(kWideWidth, bits);
+    if (!mem::IsCommitted(kVideoFlags)) return;
+    // Keep Carbon's native 16:9 widescreen pipeline active so Hor+ (wider than 16:9) and Vert+
+    // (narrower than 16:9, e.g. 16:10 / 3:2 / 4:3) work seamlessly and dynamically without restart.
+    uint8_t& flags = kernel::G<uint8_t>(kVideoFlags);
+    if (!(flags & 1)) flags |= 1;
+    const AspectScale sc = ViewAspectScale();
+    const float w = (480.0f * kBaseWideAspect) / sc.x;
+    const float h = 448.0f * sc.y;
+    if (IsCommittedRange(kWideWidth, 4)) {
+        uint32_t bits;
+        std::memcpy(&bits, &w, 4);
+        kernel::W32(kWideWidth, bits);
+    }
+    if (IsCommittedRange(kWideHeight, 4)) {
+        uint32_t bits;
+        std::memcpy(&bits, &h, 4);
+        kernel::W32(kWideHeight, bits);
+    }
+    static float last_sx = -1.0f, last_sy = -1.0f;
+    if (sc.x != last_sx || sc.y != last_sy) {
+        last_sx = sc.x;
+        last_sy = sc.y;
+        LOGR("[uw] aspect %.4f -> view scale x %.4f y %.4f (FE %.1fx%.1f)", Aspect(), sc.x, sc.y, w, h);
+    }
 }
 
 // Carbon render switches:
@@ -416,9 +437,11 @@ FePrompts CurrentFePrompts() {
 }
 
 void FeTouch(bool down, float u, float v) {
-    float wide = 480.0f * Aspect();
+    const AspectScale sc = ViewAspectScale();
+    float wide = (480.0f * kBaseWideAspect) / sc.x;
+    float tall = 480.0f / sc.y;
     g_x = int32_t((u - 0.5f) * wide);
-    g_y = int32_t((v - 0.5f) * 480.0f);
+    g_y = int32_t((v - 0.5f) * tall);
     if (down && !g_down) {
         g_presses++;
         uint32_t p = g_package.load();
@@ -603,11 +626,14 @@ X86_FUNC(sub_00207BD0) {
 }
 
 // A view's projection (0x1040E0, thiscall, the matrices in ecx; the view first of 3 arguments, its type at +8, ret
-// 0x10): with the widescreen flag the camera's vertical is 9/16 of its horizontal angle, so a frame wider than 16:9 was
-// the 16:9 picture stretched across it. The x scale ([matrices + 0x40]) is made the frame's (Hor+, the vertical kept)
-// just before the view's matrix times it (0x2EFCB4, out = +0x80, a = the matrices, b = +0x40) that the frustum's planes
-// come from. Only the views the game gives the widescreen angle (types 1, 2, 4 to 7: the players', their reflections
-// and glows), as Most Wanted's
+// 0x10): ported from SpeedBreaker-Carbon's Hor+ / Vert+ projection hook (runtime/game/carbon/ultrawide.cpp).
+// - Hor+ (wider than 16:9): scales P[0][0] ([matrices + 0x40]) by scaleX = (16/9) / aspect, keeping vertical FOV.
+// - Vert+ (narrower than 16:9, e.g. 16:10 / 3:2 / 4:3): scales P[1][1] ([matrices + 0x54]) by scaleY = aspect / (16/9),
+//   keeping horizontal FOV and showing more above/below instead of Hor- cropping.
+// Applied right before View * Projection (0x2EFCB4, out = +0x80, a = matrices, b = +0x40) so both the primary
+// projection (+0x40), the far-range copy (+0xC0), and all 6 frustum culling planes (+0x140..+0x19C) widen together.
+// Only the full-frame views: players (1, 2), road reflections (4, 5), glows (6, 7), and shadow matte (21);
+// rear-view mirror (3), shadow maps, and env cube faces keep their own projection.
 static uint32_t g_widen_matrices = 0;  // the matrices while a wide view's projection is made, game thread
 
 X86_EXTERN_FUNC(__imp__sub_001040E0);
@@ -615,7 +641,8 @@ X86_FUNC(sub_001040E0) {
     const uint32_t view = game::IsCommittedRange(ctx.esp + 4, 4) ? kernel::R32(ctx.esp + 4) : 0;
     const uint32_t type = view && mem::IsCommitted(view + 8) ? kernel::R32(view + 8) : 0;
     const bool wide = mem::IsCommitted(0x45D294) && (kernel::G<uint8_t>(0x45D294) & 1);
-    g_widen_matrices = wide && (type == 1 || type == 2 || (type >= 4 && type <= 7)) ? ctx.ecx : 0;
+    const bool widen_view = type == 1 || type == 2 || (type >= 4 && type <= 7) || type == 21;
+    g_widen_matrices = wide && widen_view ? ctx.ecx : 0;
     __imp__sub_001040E0(ctx, base);
     g_widen_matrices = 0;
 }
@@ -623,10 +650,12 @@ X86_FUNC(sub_001040E0) {
 X86_EXTERN_FUNC(__imp__sub_002EFCB4);
 X86_FUNC(sub_002EFCB4) {
     const uint32_t m = g_widen_matrices;
-    if (m && game::IsCommittedRange(ctx.esp + 4, 12) && game::IsCommittedRange(m, 0x44) &&
+    if (m && game::IsCommittedRange(ctx.esp + 4, 12) && game::IsCommittedRange(m, 0x58) &&
         kernel::R32(ctx.esp + 8) == m && kernel::R32(ctx.esp + 12) == m + 0x40) {
         g_widen_matrices = 0;
-        kernel::G<float>(m + 0x40) *= (16.0f / 9.0f) / game::Aspect();
+        const game::AspectScale sc = game::ViewAspectScale();
+        if (sc.x != 1.0f) kernel::G<float>(m + 0x40) *= sc.x;
+        if (sc.y != 1.0f) kernel::G<float>(m + 0x54) *= sc.y;
     }
     __imp__sub_002EFCB4(ctx, base);
 }
