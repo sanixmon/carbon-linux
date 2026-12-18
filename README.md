@@ -1,98 +1,55 @@
-# Need for Speed: Carbon for Android
-An unofficial native Android port of the original Xbox version of *Need for Speed: Carbon*, with touch controls, controller and keyboard support and extended graphics options.
+# Need for Speed: Carbon for Linux x86_64 (`carbon-linux`)
 
-The game's x86 code is statically recompiled ahead of time to C++ with [XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp), then built for arm64. Drawing goes through Vulkan, and windowing, input and audio through SDL3. No emulator is involved.
+An unofficial native **Linux x86_64** static-recompilation port of the original Xbox version of *Need for Speed: Carbon*, forked from [Chizuui/Carbon-Android](https://github.com/Chizuui/Carbon-Android) and enhanced with **SpeedBreaker-style true Hor+/Vert+ widescreen** and native square-pixel Vulkan rendering.
 
-Forked from [MostWanted-Android](https://github.com/RanggaCasper/MostWanted-Android) by RanggaCasper. The Android host (Vulkan renderer, DirectSound, touch controls, settings panel) comes from [Black-Android](https://github.com/RanggaCasper/Black-Android), as [ShaolinMonks-Android](https://github.com/RanggaCasper/ShaolinMonks-Android) carries it.
+The Xbox x86 executable (`default.xbe`) is statically recompiled ahead-of-time to native C++ with [XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp) and linked against a native Linux **Vulkan + SDL3** host. No emulator runs at runtime.
 
-> [!NOTE]
-> This project does not include any game assets. You must provide the files from your own legally acquired copy of the game to install or build.
+> [!IMPORTANT]
+> **No game assets, disc images, or recompiled game code are included in this repository.** You must provide your own legally acquired copy of the original Xbox version of *Need for Speed: Carbon* (`default.xbe` SHA-1 `c9c6f930c33909217a56894e8a51664404fd85b6` and its `NFS` data files / `.iso`).
+>
+> *Need for Speed* is a trademark of Electronic Arts Inc. This is an unofficial fan project, not affiliated with or endorsed by Electronic Arts or Microsoft.
 
-> [!WARNING]
-> Work in progress. See [Status](#status).
+---
 
-## Installation
-1. Install the APK.
-2. Open **NFS Carbon** and allow **all files access** when it asks (on Android 10, the **storage** permission).
-3. Copy the game into `/storage/emulated/0/Carbon`, or into a `Carbon` folder at the top of your SD card: either the disc image (`.iso`) or `default.xbe` with the disc's `NFS` folder beside it. The app creates the folder on the phone's storage once access is allowed, and starts the game as soon as it finds the files.
+## Linux Desktop Features
 
-If you don't grant that access, `Android/data/com.racas.carbon/files/assets` works too.
+- **Native Linux x86_64 Vulkan + SDL3 Port**: Runs natively on Wayland / X11 with Clang + LLD, verified at **60 FPS (1920×1080)** on Intel UHD Graphics 620 (ThinkPad T480).
+- **Actual Hor+/Vert+ Widescreen & Native Square-Pixel Vulkan Targets**:
+  - Inspired by [SpeedBreakerProject/speedbreaker-carbon](https://github.com/SpeedBreakerProject/speedbreaker-carbon): dynamic Hor+/Vert+ 3D projection scaling, proper Frontend/HUD aspect scaling, and square-pixel offscreen Vulkan render targets (preventing stretched geometry, OOM target churn, and blurry HUDs on 16:9 / ultrawide monitors).
+- **In-Game `F10` Settings Panel (Dear ImGui)**:
+  - Render resolution scaling (20%–200%), V-Sync, FPS cap & counter, anisotropic filtering, FXAA / SSAA 2x, HDR/screen filters, LOW/MID/HIGH presets, world-only brightness (50%–200%), light flares, and language selection.
+- **Desktop Controls**:
+  - Any SDL3-supported gamepad with rumble, plus full keyboard rebinding.
+- **Lutris & Desktop Integration**: Ready for direct launching from Lutris or your Linux desktop menu.
 
-Settings (`carbon.toml`, `android.toml`, `layout.toml`), saves (`hdd`) and the shader cache are stored in `Android/data/com.racas.carbon/files`. Logs go in `/storage/emulated/0/Carbon/logs` (in `Android/data/com.racas.carbon/files/logs` without all files access).
+---
 
-The supported disc is the Xbox version of *Need for Speed: Carbon* (`default.xbe` SHA-1 `c9c6f930c33909217a56894e8a51664404fd85b6`).
+## Building on Linux (Arch / CachyOS)
 
-## Features
-The settings panel opens from the gear at the top left of the screen (or F10 on a keyboard). Android's back button is the controller's Start, which pauses the game.
+1. Install dependencies:
+   ```bash
+   sudo pacman -S --needed clang lld cmake ninja sdl3 vulkan-headers vulkan-icd-loader glslang python
+   ```
+2. Place your legally dumped Xbox *Need for Speed: Carbon* `.iso` (or extracted `default.xbe` + `NFS/` folder) in `iso/` or `assets/`.
+3. Build `XboxXBE-Recomp`, recompile `default.xbe` into `generated/carbon`, and build the Linux Vulkan executable with CMake + Ninja (`-j8`).
 
-### Graphics
-- **Render Resolution**: 20% to 200% of the screen's height, instead of the original 640x480.
-- **V-Sync**, **Max Frame Rate** (unlimited, the display's refresh rate or a custom cap) and an **FPS Counter**.
-- **Anisotropic Filtering**, **Anti-Aliasing** (FXAA, SSAA 2x) and **Screen Filters**.
-- **Performance presets**: LOW-END, MID and HIGH (DISPLAY > PERFORMANCE) set the render resolution, bloom, motion blur and car reflections in one tap.
-- **Brightness**: 50% to 200%, applied to the 3D world while the HUD stays normal.
-- **Light Flares**: the headlight glow pass, off by default.
+---
 
-### Touch Controls
-A full Xbox controller on the screen:
-- The left side of the screen is the **left stick**, wherever your thumb comes down. A drag on the right side of the screen is the **right stick**.
-- **A**, **B**, **X**, **Y** in the controller's diamond and colours, **Black** and **White**, the **triggers** (RT gas, LT brake); the face buttons show the game's own controls (A E-brake, B nitrous, X speedbreaker, Y crew skill), **Start**, **Back** and a **D-pad**.
-- **Controls Layout**: *Default* (triggers at the top corners) or *Low Triggers*, with the controls' opacity and overall size.
-- **Edit Controls Position**: drag each control where you want it. To resize one, select it and tap **−** or **+**, or pinch it with a second finger.
+## Credits & Acknowledgments
 
-### Other Input
-- **Controller**: any controller SDL3 supports, with rumble. The touch controls hide while a controller is in use.
-- **Keyboard**, with every controller button and both sticks rebindable.
+- **[Chizuui/Carbon-Android](https://github.com/Chizuui/Carbon-Android)** by **Chizuui**: the original *Need for Speed: Carbon* recompilation port, game hooks, Vulkan fixes, and cheats.
+- **[XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp)** by **TGP482**: the Xbox x86 static recompiler and portable runtime (Xbox kernel, XDK libraries, Direct3D 8).
+- **[MostWanted-Android](https://github.com/RanggaCasper/MostWanted-Android)**, **[Black-Android](https://github.com/RanggaCasper/Black-Android)**, and **[ShaolinMonks-Android](https://github.com/RanggaCasper/ShaolinMonks-Android)** by **RanggaCasper**: the upstream Vulkan renderer, DirectSound, settings panel, and host foundation.
+- **[SpeedBreakerProject/speedbreaker-carbon](https://github.com/SpeedBreakerProject/speedbreaker-carbon)**: reference architecture for true Hor+/Vert+ widescreen projection and Frontend/HUD aspect scaling.
+- **[Katon17/nfsmw-linux](https://github.com/Katon17/nfsmw-linux)**: Linux x86_64 Xbox recompilation host build reference.
+- **Zukiru**: HDR screen filter.
+- **[bagasromadon](https://github.com/bagasromadon)**: Button design.
+- **[SDL3](https://github.com/libsdl-org/SDL)**, **[glslang](https://github.com/KhronosGroup/glslang)**, **[toml++](https://github.com/marzer/tomlplusplus)**, and **[Dear ImGui](https://github.com/ocornut/imgui)**.
+- **[xemu](https://github.com/xemu-project/xemu)** and **[Cxbx-Reloaded](https://github.com/Cxbx-Reloaded/Cxbx-Reloaded)**: Xbox hardware and API behavior references used by XboxXBE-Recomp.
+- **sanixmon** ([`sanixmon/carbon-linux`](https://github.com/sanixmon/carbon-linux)): Linux x86_64 native port & CMake build, SpeedBreaker-style Hor+/Vert+ widescreen & square-pixel Vulkan render target integration (fixing non-4:3 depth-promotion OOM), and Lutris integration (developed with AI assistance).
 
-### General
-- **Language**: English, French, German, Italian or Spanish. The game takes it from the console's language setting, which this sets; it applies at the next start. Indonesian translates the settings panel and plays the game in English.
-- **Audio Output**: automatic, mono, stereo or 5.1 surround.
-- **Background Pause**: the game and its sound pause while the app is in the background.
-- **Export Log** (GENERAL > EXPORT LOG): copies the current run's log to the phone's Download folder as `carbon-log-<date>-<time>.log`, ready to send when reporting a problem.
-- **Join Discord** (GENERAL > JOIN DISCORD): opens the PotatoRecomp Discord server for bug reports: https://discord.gg/4DTA7nVfh7
+---
 
-## Status
-Tested on phones: boot, the menus, the career intro and races play. Canyon and drift races are dark by design (night mountain roads with no street lights, only the car's headlights); use DISPLAY > BRIGHTNESS 130–150% if they are too dark.
+## License
 
-Logs are in `/storage/emulated/0/Carbon/logs` (or `Android/data/com.racas.carbon/files/logs` without all files access). Please include the log when reporting a problem — GENERAL > EXPORT LOG puts a copy in Download. Report bugs on the PotatoRecomp Discord: https://discord.gg/4DTA7nVfh7
-
-## System Requirements
-- **Android** 10 or newer, arm64.
-- **GPU** with a Vulkan 1.1 driver, for example Adreno 6xx or newer, Mali-G7x or newer, or Xclipse.
-- **Memory**: 4 GB.
-- **Storage**: 4 GB for the game files and saves.
-
-## Building
-Building requires a Windows PC.
-
-### 1. Clone this repository
-
-### 2. Add the game files
-Put `default.xbe` in `assets/`, or put the disc image (`.iso`) in `assets/` or `iso/`. The build extracts `default.xbe` from the image.
-
-### 3. Install the dependencies
-- [Visual Studio 2022](https://visualstudio.microsoft.com/downloads/) with *Desktop development with C++*. The recompiler runs on the PC.
-- [Android Studio](https://developer.android.com/studio). In its SDK Manager, install Android SDK Platform 34, NDK `28.2.13676358` and CMake `3.31.6`. Gradle needs Java 17 to 21 (`JAVA_HOME`).
-- [Python](https://www.python.org/), needed only to extract `default.xbe` from a disc image.
-
-### 4. Build
-Run `build_carbon.bat`. It builds the recompiler, recompiles the xbe into `generated/carbon`, then builds `app/build/outputs/apk/release/app-release.apk` with Gradle. The first build compiles the whole game for arm64 and takes 30 to 90 minutes.
-
-Install the APK with:
-```
-adb install -r app/build/outputs/apk/release/app-release.apk
-```
-
-The SDK is vendored in `sdk/`, at the upstream commit in `sdk/UPSTREAM_COMMIT`, with one change: the console's language comes from `app::ConsoleLanguage()` (`sdk/runtime/kernel/xboxkrnl.cpp`).
-
-## Credits
-- [XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp) by TGP482: the static recompiler and the portable runtime (Xbox kernel, XDK libraries and Direct3D 8) this port is built on.
-- [MostWanted-Android](https://github.com/RanggaCasper/MostWanted-Android) by RanggaCasper: the base this Carbon port is forked from.
-- [Black-Android](https://github.com/RanggaCasper/Black-Android) and [ShaolinMonks-Android](https://github.com/RanggaCasper/ShaolinMonks-Android) by RanggaCasper: the Android host this port is built from.
-- Chizui: the *Need for Speed: Carbon* port.
-- Zukiru: the HDR screen filter.
-- [bagasromadon](https://github.com/bagasromadon): Button Design.
-- [SDL](https://github.com/libsdl-org/SDL), [glslang](https://github.com/KhronosGroup/glslang), [toml++](https://github.com/marzer/tomlplusplus) and [Dear ImGui](https://github.com/ocornut/imgui).
-- [xemu](https://github.com/xemu-project/xemu) and [Cxbx-Reloaded](https://github.com/Cxbx-Reloaded/Cxbx-Reloaded), which XboxXBE-Recomp used as references for Xbox hardware and API behavior.
-
-*Need for Speed* is a trademark of Electronic Arts Inc. This project is not affiliated with or endorsed by them.
+See [LICENSE](LICENSE).
